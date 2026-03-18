@@ -1,0 +1,45 @@
+pipeline-def:
+  name: test-null-column-validator
+  description: Test pipeline for NullColumnValidator
+  version: 1.0.0
+  settings:
+    singleSparkSession: true
+    globalViewAsLocal: true
+  aliases:
+    - name: sql
+      type: com.qwshen.etl.transform.SqlTransformer
+    - name: null-column-validator
+      type: com.qwshen.etl.validation.NullColumnValidator
+  jobs:
+    - name: validate-null-columns
+      actions:
+        - name: create-test-data
+          actor:
+            type: sql
+            properties:
+              sqlString: >
+                select * from (
+                  values
+                    (1, 'alice@test.com', '2023-01-01'),
+                    (2, null, '2023-01-02'),
+                    (null, 'charlie@test.com', null),
+                    (4, '', '2023-01-04')
+                ) as t(user_id, email, created_at)
+          output-view:
+            name: test_data
+        - name: validate-nulls
+          actor:
+            type: null-column-validator
+            properties:
+              columns: "user_id,email,created_at"
+              thresholds: "user_id:0.5,email:0.5,created_at:0.5"
+              action: warning
+              view: test_data
+          input-views:
+            - test_data
+          output-view:
+            name: validated_data
+  metrics-logging:
+    enabled: true
+    actions:
+      - validate-nulls
