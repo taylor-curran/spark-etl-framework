@@ -304,13 +304,16 @@ class JsonPipelineBuilder() extends PipelineBuilder with Loggable {
     var loggingEnabled: Boolean = true
     var loggingUri: Option[String] = None
     var loggingActions: Seq[String] = Nil
+    var otelEnabled: Boolean = false
     kv.foreach(x => (x._1, x._2) match {
       case ("enabled", e: String) => loggingEnabled = resolve(e)(config).equalsIgnoreCase("true")
       case ("uri", s: String) => loggingUri = Some(resolve(s)(config))
       case ("actions", ss: Seq[String] @unchecked) => loggingActions = ss
+      case ("otel-enabled", e: String) => otelEnabled = resolve(e)(config).equalsIgnoreCase("true")
+      case ("otel-enabled", b: Boolean) => otelEnabled = b
       case _ =>
     })
-    pipeline.takeMetricsLogging(MetricsLogging(loggingEnabled, loggingUri, loggingActions))
+    pipeline.takeMetricsLogging(MetricsLogging(loggingEnabled, loggingUri, loggingActions, otelEnabled))
   }
 
   //parse debug-staging

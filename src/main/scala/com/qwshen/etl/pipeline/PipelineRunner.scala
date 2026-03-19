@@ -2,8 +2,10 @@ package com.qwshen.etl.pipeline
 
 import com.qwshen.common.logging.Loggable
 import com.qwshen.etl.common.{JobContext, PipelineContext, SqlBase}
+import com.qwshen.etl.observability.{MetricEntryData, OtelMetricsEmitter}
 import com.qwshen.etl.pipeline.definition._
 import org.apache.spark.sql.{DataFrame, SparkSession}
+import org.apache.spark.sql.functions.{col, sum, when}
 import org.apache.spark.storage.StorageLevel
 import org.apache.hadoop.fs.{FileSystem, Path}
 import java.io.PrintWriter
@@ -162,13 +164,25 @@ final class PipelineRunner(pc: PipelineContext) extends Loggable {
           if (!(df.storageLevel.useMemory || df.storageLevel.useDisk || df.storageLevel.useOffHeap)) {
             df.persist(StorageLevel.MEMORY_AND_DISK)
           }
+
+          //compute null counts for all columns in a single aggregation pass
+          val nullCountMetrics = if (df.schema.fields.nonEmpty) {
+            val nullCountRow = df.select(df.schema.fields.map(f => sum(when(col(f.name).isNull, 1).otherwise(0)).alias(f.name)): _*).collect().head
+            df.schema.fields.zipWithIndex.map { case (field, idx) =>
+              val count = if (nullCountRow.isNullAt(idx)) 0L else nullCountRow.getLong(idx)
+              MetricEntry(jobName, action.name, s"null-count-${field.name}", count.toString)
+            }.toSeq
+          } else {
+            Nil
+          }
+
           Seq(
             MetricEntry(jobName, action.name, "ddl-schema", df.schema.toDDL),
             MetricEntry(jobName, action.name, "row-count", df.count.toString),
             MetricEntry(jobName, action.name, "estimate-size", String.format("%s bytes", df.sparkSession.sessionState.executePlan(df.queryExecution.logical).optimizedPlan.stats.sizeInBytes.toString())),
             MetricEntry(jobName, action.name, "execute-time", LocalDateTime.now.toString),
             MetricEntry(jobName, action.name, "status", "success")
-          ) ++ customMetrics
+          ) ++ nullCountMetrics ++ customMetrics
 
         case Right(ex) =>
           val customMetrics = action.actor.collectMetrics(None)
@@ -187,28 +201,43 @@ final class PipelineRunner(pc: PipelineContext) extends Loggable {
   }
 
   //write the metrics
-  private def logMetrics(pipelineName: String, dtStart: String, dtEnd: String, entries: Seq[MetricEntry], metricsLogging: Option[MetricsLogging])(implicit session: SparkSession): Unit = for {
-    ml <- metricsLogging
-    uri <- ml.loggingUri
-    if ml.loggingEnabled
-  } Try {
-    val jobsJsonString = entries.map(e => (e.jobName, e.actionName, String.format(""""%s": "%s"""", e.key, e.value)))
-      .groupBy(_._1)
-        .mapValues(v => v.map(x => (x._2, x._3)).groupBy(_._1).mapValues(v => "{ " + v.map(_._2).mkString(", ") + " }"))
-        .mapValues(v => v.map(x => String.format("""{ "name": "%s", "metrics": %s }""", x._1, x._2)))
-      .map(x => (String.format(""""name": "%s"""", x._1), """"actions": [""" + x._2.mkString(", ") + "]"))
-      .map(x => "{ " + x._1 + ", " + x._2 + " }").mkString(", ")
-    val targetFileUri = s"${uri.stripSuffix("/")}/${pipelineName.replace(" ", "_")}/metrics-" + LocalDateTime.now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".log"
+  private def logMetrics(pipelineName: String, dtStart: String, dtEnd: String, entries: Seq[MetricEntry], metricsLogging: Option[MetricsLogging])(implicit session: SparkSession): Unit = {
+    //write JSON metrics file if configured
+    for {
+      ml <- metricsLogging
+      uri <- ml.loggingUri
+      if ml.loggingEnabled
+    } Try {
+      val jobsJsonString = entries.map(e => (e.jobName, e.actionName, String.format(""""%s": "%s"""", e.key, e.value)))
+        .groupBy(_._1)
+          .mapValues(v => v.map(x => (x._2, x._3)).groupBy(_._1).mapValues(v => "{ " + v.map(_._2).mkString(", ") + " }"))
+          .mapValues(v => v.map(x => String.format("""{ "name": "%s", "metrics": %s }""", x._1, x._2)))
+        .map(x => (String.format(""""name": "%s"""", x._1), """"actions": [""" + x._2.mkString(", ") + "]"))
+        .map(x => "{ " + x._1 + ", " + x._2 + " }").mkString(", ")
+      val targetFileUri = s"${uri.stripSuffix("/")}/${pipelineName.replace(" ", "_")}/metrics-" + LocalDateTime.now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".log"
 
-    val writer = new PrintWriter(FileSystem.get(session.sparkContext.hadoopConfiguration).create(new Path(targetFileUri)))
-    try {
-      writer.write(s"""{ "pipeline-name": "$pipelineName", "start-time": "$dtStart", "end-time": "$dtEnd", "jobs": [ $jobsJsonString ] }""")
-    } finally {
-      writer.close()
+      val writer = new PrintWriter(FileSystem.get(session.sparkContext.hadoopConfiguration).create(new Path(targetFileUri)))
+      try {
+        writer.write(s"""{ "pipeline-name": "$pipelineName", "start-time": "$dtStart", "end-time": "$dtEnd", "jobs": [ $jobsJsonString ] }""")
+      } finally {
+        writer.close()
+      }
+    } match {
+      case Failure(t) => this.logger.warn(s"Cannot write metrics to target.", t)
+      case _ =>
     }
-  } match {
-    case Failure(t) => this.logger.warn(s"Cannot write metrics to target.", t)
-    case _ =>
+
+    //emit metrics via OpenTelemetry if enabled
+    val otelEnabled = metricsLogging.exists(ml => ml.loggingEnabled && (ml.otelEnabled || OtelMetricsEmitter.isOtelEnvironmentPresent))
+    if (otelEnabled && entries.nonEmpty) {
+      Try {
+        val otelEntries = entries.map(e => MetricEntryData(e.jobName, e.actionName, e.key, e.value))
+        OtelMetricsEmitter.emitMetrics(pipelineName, otelEntries)
+      } match {
+        case Failure(t) => this.logger.warn(s"Cannot emit metrics via OpenTelemetry.", t)
+        case _ =>
+      }
+    }
   }
 
   //stage the current view

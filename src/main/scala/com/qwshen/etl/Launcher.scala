@@ -3,6 +3,7 @@ package com.qwshen.etl
 import com.qwshen.etl.common.PipelineContext
 import com.qwshen.etl.configuration.ArgumentParser
 import com.qwshen.etl.pipeline.PipelineRunner
+import com.qwshen.etl.observability.OtelMetricsEmitter
 import com.qwshen.etl.pipeline.builder.PipelineFactory
 import com.typesafe.config.Config
 import org.apache.spark.sql.SparkSession
@@ -55,6 +56,7 @@ class Launcher {
       }
     }
     finally {
+      OtelMetricsEmitter.shutdown()
       recycleSparkSession(session)
     }
   }

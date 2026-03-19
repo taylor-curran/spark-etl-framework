@@ -14,7 +14,7 @@ import scopt.OptionParser
 object ArgumentParser extends Loggable {
   //to describe what are in the arguments
   private case class Configuration(pipelineDef: String, applicationConf: String,
-    variables: Map[String, String] = Map.empty[String, String], stagingUri: Option[String] = None, stagingActions: Seq[String] = Nil, metricsLoggingUri: Option[String] = None, metricsLoggingActions: Seq[String] = Nil)
+    variables: Map[String, String] = Map.empty[String, String], stagingUri: Option[String] = None, stagingActions: Seq[String] = Nil, metricsLoggingUri: Option[String] = None, metricsLoggingActions: Seq[String] = Nil, otelMetricsEnabled: Option[Boolean] = None)
 
   //the parser
   private val scoptParser: OptionParser[Configuration] = new OptionParser[Configuration]("spark-etl-framework") {
@@ -57,6 +57,10 @@ object ArgumentParser extends Loggable {
       .unbounded()
       .action((x, c) => c.copy(metricsLoggingActions = c.metricsLoggingActions ++ x.split(",")))
       .text("The metrics-logging actions")
+    opt[Boolean]("otel-metrics-enabled")
+      .optional()
+      .action((x, c) => c.copy(otelMetricsEnabled = Some(x)))
+      .text("Enable or disable OpenTelemetry metrics emission")
   }
 
   /**
@@ -79,8 +83,9 @@ object ArgumentParser extends Loggable {
       }
 
       //metrics-logging-behavior
+      val otelEnabled = cfg.otelMetricsEnabled.getOrElse(false)
       val metricsLoggingBehavior: Option[MetricsLogging] = (cfg.metricsLoggingUri, cfg.metricsLoggingActions) match {
-        case (Some(_), Seq(_, _ @ _*)) => Some(MetricsLogging(true, cfg.metricsLoggingUri, cfg.metricsLoggingActions))
+        case (Some(_), Seq(_, _ @ _*)) => Some(MetricsLogging(true, cfg.metricsLoggingUri, cfg.metricsLoggingActions, otelEnabled))
         case _ => None
       }
       //arguments
