@@ -111,8 +111,9 @@ final class XmlPipelineBuilder extends PipelineBuilder with Loggable {
       var loggingEnabled: Boolean = (l \ "@enabled").headOption.exists(e => e.text.equalsIgnoreCase("true"))
       val loggingUri: Option[String] = (l \ "uri").headOption.map(s => s.text)
       val loggingActions: Seq[String] = (l \ "actions" \ "action").map(a => (a \ "@name").text)
+      val otelEnabled: Boolean = (l \ "@otel-enabled").headOption.exists(e => e.text.equalsIgnoreCase("true"))
       //add the metrics logging
-      etlPipeline.takeMetricsLogging(MetricsLogging(loggingEnabled, loggingUri, loggingActions))
+      etlPipeline.takeMetricsLogging(MetricsLogging(loggingEnabled, loggingUri, loggingActions, otelEnabled))
     })
 
     //logging behavior

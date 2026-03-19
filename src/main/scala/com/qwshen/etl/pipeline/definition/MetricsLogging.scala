@@ -7,4 +7,4 @@ package com.qwshen.etl.pipeline.definition
  * @param loggingUri
  * @param loggingActions
  */
-case class MetricsLogging(loggingEnabled: Boolean, loggingUri: Option[String] = None, loggingActions: Seq[String] = Nil)
+case class MetricsLogging(loggingEnabled: Boolean, loggingUri: Option[String] = None, loggingActions: Seq[String] = Nil, otelEnabled: Boolean = false)
