@@ -2,7 +2,7 @@ package com.qwshen.etl.observability
 
 import com.qwshen.common.logging.Loggable
 import io.opentelemetry.api.common.{AttributeKey, Attributes}
-import io.opentelemetry.api.metrics.{Meter, ObservableLongGauge}
+import io.opentelemetry.api.metrics.Meter
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk
 
 import scala.util.{Failure, Success, Try}

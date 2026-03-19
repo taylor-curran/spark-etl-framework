@@ -169,7 +169,8 @@ final class PipelineRunner(pc: PipelineContext) extends Loggable {
           val nullCountMetrics = if (df.schema.fields.nonEmpty) {
             val nullCountRow = df.select(df.schema.fields.map(f => sum(when(col(f.name).isNull, 1).otherwise(0)).alias(f.name)): _*).collect().head
             df.schema.fields.zipWithIndex.map { case (field, idx) =>
-              MetricEntry(jobName, action.name, s"null-count-${field.name}", nullCountRow.getLong(idx).toString)
+              val count = if (nullCountRow.isNullAt(idx)) 0L else nullCountRow.getLong(idx)
+              MetricEntry(jobName, action.name, s"null-count-${field.name}", count.toString)
             }.toSeq
           } else {
             Nil
